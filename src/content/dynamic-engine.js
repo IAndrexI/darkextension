@@ -306,6 +306,39 @@
     return false;
   }
 
+  function isNativeCheckOrRadio(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = (el.tagName || '').toUpperCase();
+    if (tag !== 'INPUT') return false;
+    const type = el.getAttribute ? (el.getAttribute('type') || '').toLowerCase() : '';
+    return type === 'checkbox' || type === 'radio';
+  }
+
+  function isCssCheckmarkBorder(style) {
+    if (!style || !style.transform || style.transform === 'none') return false;
+    let activeBorders = 0;
+    for (let i = 0; i < BORDER_PROPS.length; i += 1) {
+      const [, , widthProp, styleProp] = BORDER_PROPS[i];
+      const bw = style[widthProp];
+      const bs = style[styleProp];
+      if (bw && bw !== '0px' && bs && bs !== 'none' && parseFloat(bw) > 0) {
+        activeBorders += 1;
+      }
+    }
+    return activeBorders === 2;
+  }
+
+  function isInsideCheckedControl(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.getAttribute && el.getAttribute('aria-checked') === 'true') {
+      return true;
+    }
+    if (typeof el.closest === 'function') {
+      return Boolean(el.closest('[aria-checked="true"], [role="checkbox"], [role="radio"], [role="switch"]'));
+    }
+    return false;
+  }
+
   function hasLightCssGradient(style, ColorUtils) {
     const bgImg = style && style.backgroundImage;
     if (!bgImg || bgImg === 'none') return false;
@@ -412,6 +445,12 @@
       return null;
     }
 
+    if (isNativeCheckOrRadio(el)) {
+      if (el.checked || (style.appearance !== 'none' && style.webkitAppearance !== 'none')) {
+        return null;
+      }
+    }
+
     const plan = {};
     let hasChanges = false;
     const isSiteThemeSweep = Boolean(options && options.siteThemeSweep);
@@ -435,6 +474,8 @@
 
     const tag = (el.tagName || '').toUpperCase();
     const role = el.getAttribute ? (el.getAttribute('role') || '').toLowerCase() : '';
+    const isAriaCheckControl = role === 'checkbox' || role === 'radio' || role === 'switch';
+    const isAriaChecked = isAriaCheckControl && el.getAttribute && el.getAttribute('aria-checked') === 'true';
     const cardLike = isCardLikeElement(el, style);
     const submitOrSearch = isSearchOrSubmitButton(el);
     const isInputOrButton =
@@ -485,7 +526,10 @@
     if (!bgDarkened && !hasBgUrlImage && bg && bg.a >= 0.08) {
       if (hasSelfVibrantBg) {
         // Preserve brand/CTA element color; ensure text contrast stays readable
-        if (bgLum !== null && bgLum > 0.35) {
+        if (isAriaChecked) {
+          plan.color = presetColors.accentText || '#ffffff';
+          hasChanges = true;
+        } else if (bgLum !== null && bgLum > 0.35) {
           bgPreservedBright = true;
         } else if (bgLum !== null && bgLum <= 0.25 && fgLum !== null && fgLum < 0.35) {
           const lightFg = ColorUtils.lightenTextColor(fg, presetColors);
@@ -503,7 +547,9 @@
           hasChanges = true;
         } else if (!(isSiteThemeSweep && submitOrSearch)) {
           let darkBg = ColorUtils.darkenBackgroundColor(bg, presetColors);
-          if (
+          if (isAriaCheckControl && !isAriaChecked) {
+            darkBg = presetColors.subtle || '#242a38';
+          } else if (
             darkBg &&
             cardLike &&
             presetColors.elevated &&
@@ -518,10 +564,15 @@
           }
         }
       } else if (bgLum !== null && bgLum <= 0.13 && bg.a >= 0.7 && fgLum !== null && fgLum < 0.35 && !submitOrSearch) {
-        const lightFg = ColorUtils.lightenTextColor(fg, presetColors);
-        if (lightFg) {
-          plan.color = lightFg;
+        if (isAriaChecked) {
+          plan.color = presetColors.accentText || '#ffffff';
           hasChanges = true;
+        } else {
+          const lightFg = ColorUtils.lightenTextColor(fg, presetColors);
+          if (lightFg) {
+            plan.color = lightFg;
+            hasChanges = true;
+          }
         }
       }
     } else if (
@@ -599,6 +650,12 @@
       }
     }
 
+    const isCheckmark = isCssCheckmarkBorder(style);
+    const inChecked = isInsideCheckedControl(el);
+    const preserveBrightCheckmark =
+      isCheckmark ||
+      (inChecked && !(el.getAttribute && el.getAttribute('aria-checked') === 'false'));
+
     for (let i = 0; i < BORDER_PROPS.length; i += 1) {
       const [jsProp, , widthProp, styleProp] = BORDER_PROPS[i];
       const widthStr = style[widthProp];
@@ -617,6 +674,14 @@
       const bColor = ColorUtils.parseCssColor(bColorStr);
       if (!bColor || bColor.a < 0.1) continue;
       const bLum = ColorUtils.relativeLuminance(bColor);
+      if (preserveBrightCheckmark && bLum !== null && bLum > 0.35) {
+        continue;
+      }
+      if (isCheckmark && bLum !== null && bLum < 0.25) {
+        plan[jsProp] = presetColors.text || '#f4f6fa';
+        hasChanges = true;
+        continue;
+      }
       if (bLum !== null && bLum > 0.35 && !isVibrantBrandColor(bColor, ColorUtils)) {
         if (accentAppliedToSubmit && presetColors.accent) {
           plan[jsProp] = presetColors.accent;

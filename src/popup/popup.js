@@ -160,12 +160,13 @@
   }
 
   async function queryActiveTab() {
-    state.tabId = null;
-    state.windowId = null;
-    state.tabUrl = '';
-    state.hostname = '';
-    state.supported = false;
-    state.tabStatus = null;
+    let nextTabId = null;
+    let nextWindowId = null;
+    let nextIsVivaldi = state.isVivaldi;
+    let nextTabUrl = '';
+    let nextHostname = '';
+    let nextSupported = false;
+    let nextTabStatus = null;
 
     try {
       let tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -174,51 +175,58 @@
       }
       const tab = tabs && tabs[0];
       if (!tab) {
-        state.isVivaldi = detectIsVivaldi(null);
-        return;
-      }
+        nextIsVivaldi = detectIsVivaldi(null);
+      } else {
+        nextTabId = typeof tab.id === 'number' ? tab.id : null;
+        nextWindowId = typeof tab.windowId === 'number' ? tab.windowId : null;
+        nextIsVivaldi = detectIsVivaldi(tab);
+        nextTabUrl = tab.url || '';
 
-      state.tabId = typeof tab.id === 'number' ? tab.id : null;
-      state.windowId = typeof tab.windowId === 'number' ? tab.windowId : null;
-      state.isVivaldi = detectIsVivaldi(tab);
-      state.tabUrl = tab.url || '';
+        const fallbackSupported = typeof SiteMatcher.isSupportedUrl === 'function'
+          ? SiteMatcher.isSupportedUrl(nextTabUrl)
+          : /^https?:\/\//i.test(nextTabUrl);
 
-      const fallbackSupported = typeof SiteMatcher.isSupportedUrl === 'function'
-        ? SiteMatcher.isSupportedUrl(state.tabUrl)
-        : /^https?:\/\//i.test(state.tabUrl);
+        const fallbackHostname = fallbackSupported && typeof SiteMatcher.extractHostname === 'function'
+          ? SiteMatcher.extractHostname(nextTabUrl)
+          : '';
 
-      const fallbackHostname = fallbackSupported && typeof SiteMatcher.extractHostname === 'function'
-        ? SiteMatcher.extractHostname(state.tabUrl)
-        : '';
+        nextSupported = fallbackSupported;
+        nextHostname = fallbackHostname;
 
-      state.supported = fallbackSupported;
-      state.hostname = fallbackHostname;
-
-      if (state.tabId !== null && fallbackSupported) {
-        try {
-          const tabResp = await chrome.tabs.sendMessage(state.tabId, { type: MSG.GET_TAB_STATUS });
-          if (tabResp && tabResp.ok) {
-            state.tabStatus = tabResp;
-            if (tabResp.hostname) {
-              state.hostname = typeof SiteMatcher.normalizeHostname === 'function'
-                ? SiteMatcher.normalizeHostname(tabResp.hostname)
-                : tabResp.hostname;
+        if (nextTabId !== null && fallbackSupported) {
+          try {
+            const tabResp = await chrome.tabs.sendMessage(nextTabId, { type: MSG.GET_TAB_STATUS });
+            if (tabResp && tabResp.ok) {
+              nextTabStatus = tabResp;
+              if (tabResp.hostname) {
+                nextHostname = typeof SiteMatcher.normalizeHostname === 'function'
+                  ? SiteMatcher.normalizeHostname(tabResp.hostname)
+                  : tabResp.hostname;
+              }
+              if (typeof tabResp.supported === 'boolean') {
+                nextSupported = tabResp.supported;
+              }
             }
-            if (typeof tabResp.supported === 'boolean') {
-              state.supported = tabResp.supported;
-            }
-          }
-        } catch (_) {
-          // Content script may not be loaded on pre-existing tabs yet; ask background worker as fallback.
-          const swResp = await sendRuntime(MSG.GET_TAB_STATUS, { url: state.tabUrl });
-          if (swResp && swResp.ok) {
-            state.tabStatus = swResp;
-            if (swResp.hostname) {
-              state.hostname = swResp.hostname;
+          } catch (_) {
+            // Content script may not be loaded on pre-existing tabs yet; ask background worker as fallback.
+            const swResp = await sendRuntime(MSG.GET_TAB_STATUS, { url: nextTabUrl });
+            if (swResp && swResp.ok) {
+              nextTabStatus = swResp;
+              if (swResp.hostname) {
+                nextHostname = swResp.hostname;
+              }
             }
           }
         }
       }
+
+      state.tabId = nextTabId;
+      state.windowId = nextWindowId;
+      state.isVivaldi = nextIsVivaldi;
+      state.tabUrl = nextTabUrl;
+      state.hostname = nextHostname;
+      state.supported = nextSupported;
+      state.tabStatus = nextTabStatus;
     } catch (_) {
       // Ignore tab query failure in restricted contexts
     } finally {
@@ -498,12 +506,16 @@
 
   async function handleGlobalToggle() {
     showBanner('');
-    const resp = await sendRuntime(MSG.TOGGLE_GLOBAL, {});
+    const desiredEnabled = Boolean(el.globalToggle.checked);
+    const resp = await sendRuntime(MSG.TOGGLE_GLOBAL, {
+      enabled: desiredEnabled,
+      tabId: state.tabId
+    });
     if (resp && resp.ok) {
       state.settings.enabled = Boolean(resp.enabled);
       state.effectiveEnabled = state.settings.enabled && !computeFallbackScheduleBlocked(state.settings);
     } else {
-      state.settings.enabled = el.globalToggle.checked;
+      state.settings.enabled = desiredEnabled;
       await sendRuntime(MSG.UPDATE_SETTINGS, { patch: { enabled: state.settings.enabled } });
     }
     await queryActiveTab();
@@ -513,11 +525,20 @@
   async function handleSiteToggle() {
     if (!state.supported || !state.hostname) return;
     showBanner('');
-    const resp = await sendRuntime(MSG.TOGGLE_SITE, { hostname: state.hostname });
+    const desiredEnabled = Boolean(el.siteToggle.checked);
+    const resp = await sendRuntime(MSG.TOGGLE_SITE, {
+      hostname: state.hostname,
+      enabled: desiredEnabled,
+      tabId: state.tabId
+    });
     if (!resp || !resp.ok) {
       const existing = getSiteRule(state.hostname) || { mode: state.settings.defaultMode || 'auto' };
-      const nextRule = Object.assign({}, existing, { enabled: el.siteToggle.checked });
-      await sendRuntime(MSG.SET_SITE_RULE, { hostname: state.hostname, rule: nextRule });
+      const nextRule = Object.assign({}, existing, { enabled: desiredEnabled });
+      await sendRuntime(MSG.SET_SITE_RULE, {
+        hostname: state.hostname,
+        rule: nextRule,
+        tabId: state.tabId
+      });
     }
     const fresh = await sendRuntime(MSG.GET_SETTINGS, {});
     if (fresh && fresh.ok && fresh.settings) {
@@ -540,16 +561,24 @@
         enabled: false,
         mode: prevActiveMode
       });
+    } else if (mode === 'dynamic' || mode === 'filter') {
+      nextRule = Object.assign({}, existing, {
+        enabled: true,
+        mode,
+        forceOverrideNativeDark: true
+      });
     } else {
       nextRule = Object.assign({}, existing, {
         enabled: true,
-        mode
+        mode,
+        forceOverrideNativeDark: false
       });
     }
 
     const resp = await sendRuntime(MSG.SET_SITE_RULE, {
       hostname: state.hostname,
-      rule: nextRule
+      rule: nextRule,
+      tabId: state.tabId
     });
     if (resp && resp.ok && resp.settings) {
       state.settings = Object.assign({}, DEFAULTS, resp.settings);
@@ -575,7 +604,8 @@
     });
     const resp = await sendRuntime(MSG.SET_SITE_RULE, {
       hostname: state.hostname,
-      rule: nextRule
+      rule: nextRule,
+      tabId: state.tabId
     });
     if (resp && resp.ok && resp.settings) {
       state.settings = Object.assign({}, DEFAULTS, resp.settings);

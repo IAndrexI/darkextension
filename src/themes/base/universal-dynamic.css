@@ -33,6 +33,16 @@ html[data-darkext-active="true"][data-darkext-mode="dynamic"] :where(input:not([
   border: 1px solid var(--de-border-strong);
 }
 
+html[data-darkext-active="true"][data-darkext-mode="dynamic"] :where(input[type="checkbox"], input[type="radio"]) {
+  color-scheme: dark;
+  accent-color: var(--de-accent);
+  border-color: var(--de-border-strong);
+}
+
+html[data-darkext-active="true"][data-darkext-mode="dynamic"] :where(input[type="checkbox"]:checked, input[type="radio"]:checked) {
+  accent-color: var(--de-accent);
+}
+
 html[data-darkext-active="true"][data-darkext-mode="dynamic"] :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="image"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="reset"]), textarea, select):focus-visible {
   outline: 2px solid var(--de-accent);
   outline-offset: 1px;

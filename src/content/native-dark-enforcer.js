@@ -4,8 +4,8 @@
   const STORAGE_KEY = '__darkext_native_enforcer';
   const EVENT_NAME = '__darkext_native_dark_pref';
 
-  const DARK_SCHEME_RE = /^\(?\s*prefers-color-scheme\s*:\s*dark\s*\)?$/i;
-  const LIGHT_SCHEME_RE = /^\(?\s*prefers-color-scheme\s*:\s*light\s*\)?$/i;
+  const DARK_SCHEME_RE = /^(?:(?:all|screen)\s+and\s+)?\(?\s*prefers-color-scheme\s*:\s*dark\s*\)?$/i;
+  const LIGHT_SCHEME_RE = /^(?:(?:all|screen)\s+and\s+)?\(?\s*prefers-color-scheme\s*:\s*light\s*\)?$/i;
 
   function readInitialEnabled() {
     try {

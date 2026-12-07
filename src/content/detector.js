@@ -19,6 +19,28 @@
     'theme'
   ];
   const DARK_ATTR_VAL_RE = /^(dark|night|black|oled|midnight|dim|dark[-_].*)$/i;
+  const LIGHT_ATTR_VAL_RE = /^(light|day|auto|system)$/i;
+  const ACTIVATABLE_THEME_ATTRS = [
+    'data-bs-theme',
+    'data-mantine-color-scheme',
+    'data-joy-color-scheme',
+    'data-chakra-ui-color-mode',
+    'data-theme',
+    'data-color-scheme',
+    'data-mode',
+    'data-ui-theme',
+    'theme'
+  ];
+  const LIGHT_TO_DARK_CLASSES = [
+    ['light-theme', 'dark-theme'],
+    ['theme-light', 'theme-dark'],
+    ['light-mode', 'dark-mode'],
+    ['color-scheme-light', 'color-scheme-dark'],
+    ['theme--light', 'theme--dark'],
+    ['sl-theme-light', 'sl-theme-dark'],
+    ['v-theme--light', 'v-theme--dark'],
+    ['light', 'dark']
+  ];
   const BRIDGE_STYLE_ID = 'darkext-native-media-bridge';
   const activationStateMap = new WeakMap();
   const PRIMARY_CONTAINER_SELECTOR = 'main, [role="main"], #main, #content, #app, #root, #__next, .app, .main-content';
@@ -394,7 +416,10 @@
     const win = targetDoc.defaultView || (typeof window !== 'undefined' ? window : global);
     let state = activationStateMap.get(targetDoc);
     if (!state) {
-      state = { methods: [] };
+      state = { methods: [], attrSwaps: [], classSwaps: [] };
+    } else {
+      if (!Array.isArray(state.attrSwaps)) state.attrSwaps = [];
+      if (!Array.isArray(state.classSwaps)) state.classSwaps = [];
     }
 
     let didActivate = false;
@@ -427,6 +452,42 @@
       }
     }
 
+    // 3. Generic theme attributes (data-bs-theme, data-theme, etc.) on root and body
+    const attrTargets = targetDoc.body ? [root, targetDoc.body] : [root];
+    for (const el of attrTargets) {
+      if (!el || typeof el.getAttribute !== 'function' || typeof el.setAttribute !== 'function') {
+        continue;
+      }
+      for (const attr of ACTIVATABLE_THEME_ATTRS) {
+        const val = el.getAttribute(attr);
+        if (val && LIGHT_ATTR_VAL_RE.test(val.trim())) {
+          const alreadyRecorded = state.attrSwaps.some((s) => s.el === el && s.attr === attr);
+          if (!alreadyRecorded) {
+            state.attrSwaps.push({ el, attr, origVal: val });
+          }
+          el.setAttribute(attr, 'dark');
+          if (!state.methods.includes('theme-attr')) state.methods.push('theme-attr');
+          didActivate = true;
+        }
+      }
+    }
+
+    // 4. Explicit light classes on root
+    if (root.classList && typeof root.classList.contains === 'function') {
+      for (const [lightCls, darkCls] of LIGHT_TO_DARK_CLASSES) {
+        if (root.classList.contains(lightCls) && !root.classList.contains(darkCls)) {
+          root.classList.remove(lightCls);
+          root.classList.add(darkCls);
+          const alreadyRecorded = state.classSwaps.some((s) => s.el === root && s.removed === lightCls);
+          if (!alreadyRecorded) {
+            state.classSwaps.push({ el: root, removed: lightCls, added: darkCls });
+          }
+          if (!state.methods.includes('theme-class')) state.methods.push('theme-class');
+          didActivate = true;
+        }
+      }
+    }
+
     let systemDark = false;
     try {
       systemDark = Boolean(
@@ -438,9 +499,9 @@
       systemDark = false;
     }
 
-    // 3. Adaptive <meta name="color-scheme" content="light dark">
+    // 5. Adaptive <meta name="color-scheme" content="light dark">
     const metaInfo = inspectMetaColorScheme(targetDoc);
-    if (metaInfo.isAdaptive && !systemDark && root.style && typeof root.style.setProperty === 'function') {
+    if (metaInfo.isAdaptive && root.style && typeof root.style.setProperty === 'function') {
       if (state.origColorScheme === undefined) {
         state.origColorScheme = {
           value: root.style.getPropertyValue('color-scheme'),
@@ -528,6 +589,23 @@
 
     if (state.origColorMode !== undefined && typeof root.setAttribute === 'function') {
       root.setAttribute('data-color-mode', state.origColorMode);
+    }
+
+    if (Array.isArray(state.attrSwaps)) {
+      for (const swap of state.attrSwaps) {
+        if (swap && swap.el && typeof swap.el.setAttribute === 'function') {
+          swap.el.setAttribute(swap.attr, swap.origVal);
+        }
+      }
+    }
+
+    if (Array.isArray(state.classSwaps)) {
+      for (const swap of state.classSwaps) {
+        if (swap && swap.el && swap.el.classList) {
+          swap.el.classList.remove(swap.added);
+          swap.el.classList.add(swap.removed);
+        }
+      }
     }
 
     if (state.origColorScheme !== undefined && root.style) {

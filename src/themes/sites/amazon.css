@@ -750,11 +750,41 @@ html[data-darkext-active="true"][data-darkext-site="amazon"] .feed-carousel-cont
   filter: invert(0.88) brightness(1.15) !important;
 }
 
-html[data-darkext-active="true"][data-darkext-site="amazon"] [class*="Radio-module"] [class*="icon"],
-html[data-darkext-active="true"][data-darkext-site="amazon"] [class*="Checkbox-module"] [class*="icon"],
 html[data-darkext-active="true"][data-darkext-site="amazon"] .a-icon-checkbox,
 html[data-darkext-active="true"][data-darkext-site="amazon"] .a-icon-radio {
   filter: invert(0.88) hue-rotate(180deg) brightness(1.05) !important;
+}
+
+html[data-darkext-active="true"][data-darkext-site="amazon"] input:checked + .a-icon-checkbox,
+html[data-darkext-active="true"][data-darkext-site="amazon"] input:checked ~ .a-icon-checkbox,
+html[data-darkext-active="true"][data-darkext-site="amazon"] input:checked + .a-icon-radio,
+html[data-darkext-active="true"][data-darkext-site="amazon"] input:checked ~ .a-icon-radio,
+html[data-darkext-active="true"][data-darkext-site="amazon"] [aria-checked="true"] .a-icon-checkbox,
+html[data-darkext-active="true"][data-darkext-site="amazon"] [aria-checked="true"] .a-icon-radio {
+  filter: brightness(1.18) contrast(1.12) !important;
+}
+
+html[data-darkext-active="true"][data-darkext-site="amazon"] [class*="Radio-module"] [class*="icon"],
+html[data-darkext-active="true"][data-darkext-site="amazon"] [class*="Checkbox-module"] [class*="icon"] {
+  background-color: var(--de-bg-subtle) !important;
+  border-color: var(--de-border-strong) !important;
+  color: var(--de-text) !important;
+}
+
+html[data-darkext-active="true"][data-darkext-site="amazon"] [class*="Checkbox-module"] input:checked ~ *,
+html[data-darkext-active="true"][data-darkext-site="amazon"] [class*="Radio-module"] input:checked ~ *,
+html[data-darkext-active="true"][data-darkext-site="amazon"] [class*="Checkbox-module"][aria-checked="true"],
+html[data-darkext-active="true"][data-darkext-site="amazon"] [class*="Radio-module"][aria-checked="true"] {
+  filter: none !important;
+}
+
+html[data-darkext-active="true"][data-darkext-site="amazon"] [class*="Checkbox-module"] input:checked ~ * svg,
+html[data-darkext-active="true"][data-darkext-site="amazon"] [class*="Radio-module"] input:checked ~ * svg,
+html[data-darkext-active="true"][data-darkext-site="amazon"] [class*="Checkbox-module"][aria-checked="true"] svg,
+html[data-darkext-active="true"][data-darkext-site="amazon"] [class*="Radio-module"][aria-checked="true"] svg {
+  color: #ffffff !important;
+  fill: currentColor !important;
+  stroke: currentColor !important;
 }
 
 html[data-darkext-active="true"][data-darkext-site="amazon"][data-darkext-dim-images="true"] .s-image,

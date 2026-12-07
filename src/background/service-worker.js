@@ -17,6 +17,17 @@ let registryPromise = null;
 const MAX_TRACKED_TABS = 512;
 const lastSeenTabUrl = new Map();
 
+const CONTENT_SCRIPT_FILES = [
+  'src/shared/constants.js',
+  'src/shared/site-matcher.js',
+  'src/shared/color-utils.js',
+  'src/shared/schedule.js',
+  'src/shared/storage.js',
+  'src/content/detector.js',
+  'src/content/dynamic-engine.js',
+  'src/content/content.js'
+];
+
 function trackTabUrl(tabId, url) {
   if (lastSeenTabUrl.has(tabId)) {
     lastSeenTabUrl.delete(tabId);
@@ -75,6 +86,38 @@ async function sendMessageToTab(tabId, message) {
   }
 }
 
+async function ensureContentScriptAndSend(tabId, url, message) {
+  const firstTry = await sendMessageToTab(tabId, message);
+  if (firstTry !== null) {
+    return firstTry;
+  }
+  if (
+    !SiteMatcher.isSupportedUrl(url || '') ||
+    !chrome.scripting ||
+    typeof chrome.scripting.executeScript !== 'function'
+  ) {
+    return null;
+  }
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['src/content/native-dark-enforcer.js'],
+      world: 'MAIN'
+    });
+  } catch {
+    // Ignore MAIN world injection failures on restricted pages
+  }
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: CONTENT_SCRIPT_FILES
+    });
+    return await sendMessageToTab(tabId, message);
+  } catch {
+    return null;
+  }
+}
+
 async function queryAllTabs() {
   try {
     const tabs = await chrome.tabs.query({});
@@ -99,7 +142,7 @@ async function broadcastSettingsUpdated(settings, customCssMap) {
   const deliveries = [];
   for (const tab of tabs) {
     if (tab && typeof tab.id === 'number' && SiteMatcher.isSupportedUrl(tab.url || '')) {
-      deliveries.push(sendMessageToTab(tab.id, message));
+      deliveries.push(ensureContentScriptAndSend(tab.id, tab.url || '', message));
     }
   }
   if (deliveries.length > 0) {
@@ -346,14 +389,14 @@ async function setupContextMenus() {
   });
 }
 
-async function performToggleGlobal(targetTabId) {
+async function performToggleGlobal(targetTabId, desiredEnabled) {
   const current = await Storage.getSettings();
-  const nextEnabled = !current.enabled;
+  const nextEnabled = typeof desiredEnabled === 'boolean' ? desiredEnabled : !current.enabled;
   const settings = await Storage.updateSettings({ enabled: nextEnabled });
   await syncScheduleAlarm(settings);
   await broadcastSettingsUpdated(settings);
 
-  const tab = targetTabId ? { id: targetTabId } : await getActiveTab();
+  const tab = typeof targetTabId === 'number' ? { id: targetTabId } : await getActiveTab();
   if (tab && typeof tab.id === 'number') {
     await updateTabBadge(tab.id, {
       supported: true,
@@ -369,13 +412,13 @@ async function performToggleGlobal(targetTabId) {
   return { ok: true, enabled: settings.enabled };
 }
 
-async function performToggleSite(rawHostname, targetTabId) {
+async function performToggleSite(rawHostname, targetTabId, desiredEnabled) {
   let host = SiteMatcher.normalizeHostname(rawHostname || '');
   let tabId = targetTabId;
 
-  if (!host) {
+  if (!host || typeof tabId !== 'number') {
     let tab = null;
-    if (tabId && chrome.tabs && typeof chrome.tabs.get === 'function') {
+    if (typeof tabId === 'number' && chrome.tabs && typeof chrome.tabs.get === 'function') {
       try {
         tab = await chrome.tabs.get(tabId);
       } catch {
@@ -385,8 +428,10 @@ async function performToggleSite(rawHostname, targetTabId) {
       tab = await getActiveTab();
     }
     if (tab) {
-      tabId = tab.id;
-      if (SiteMatcher.isSupportedUrl(tab.url || '')) {
+      if (typeof tabId !== 'number') {
+        tabId = tab.id;
+      }
+      if (!host && SiteMatcher.isSupportedUrl(tab.url || '')) {
         host = SiteMatcher.extractHostname(tab.url);
       }
     }
@@ -397,16 +442,18 @@ async function performToggleSite(rawHostname, targetTabId) {
   }
 
   const current = await Storage.getSettings();
-  const existing = current.siteRules && current.siteRules[host];
-  const wasDisabled = Boolean(existing && (existing.enabled === false || existing.mode === 'off'));
-  const siteEnabled = wasDisabled;
+  const exactExisting = current.siteRules && current.siteRules[host];
+  const effectiveRule = exactExisting || SiteMatcher.resolveEffectiveSiteConfig(host, current, []).siteRule;
+  const wasDisabled = Boolean(effectiveRule && (effectiveRule.enabled === false || effectiveRule.mode === 'off'));
+  const siteEnabled = typeof desiredEnabled === 'boolean' ? desiredEnabled : wasDisabled;
 
   const nextRule = {
-    ...(existing || {}),
+    ...(exactExisting || {}),
     enabled: siteEnabled,
-    mode: siteEnabled
-      ? (existing && existing.mode && existing.mode !== 'off' ? existing.mode : 'auto')
-      : (existing && existing.mode && existing.mode !== 'off' ? existing.mode : 'auto')
+    mode:
+      exactExisting && exactExisting.mode && exactExisting.mode !== 'off'
+        ? exactExisting.mode
+        : 'auto'
   };
 
   const settings = await Storage.setSiteRule(host, nextRule);
@@ -478,13 +525,19 @@ async function handleMessage(message, sender) {
     }
 
     case MESSAGE_TYPES.TOGGLE_GLOBAL: {
-      return performToggleGlobal(sender && sender.tab ? sender.tab.id : undefined);
+      const targetTabId = typeof payload.tabId === 'number'
+        ? payload.tabId
+        : (sender && sender.tab ? sender.tab.id : undefined);
+      return performToggleGlobal(targetTabId, payload.enabled);
     }
 
     case MESSAGE_TYPES.TOGGLE_SITE: {
       const senderUrl = (sender && sender.tab && sender.tab.url) || '';
       const host = payload.hostname || SiteMatcher.extractHostname(senderUrl);
-      return performToggleSite(host, sender && sender.tab ? sender.tab.id : undefined);
+      const targetTabId = typeof payload.tabId === 'number'
+        ? payload.tabId
+        : (sender && sender.tab ? sender.tab.id : undefined);
+      return performToggleSite(host, targetTabId, payload.enabled);
     }
 
     case MESSAGE_TYPES.GET_CUSTOM_CSS: {

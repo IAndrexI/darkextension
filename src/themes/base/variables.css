@@ -193,3 +193,19 @@ html[data-darkext-active="true"]:not([data-darkext-mode="filter"]) picture,
 html[data-darkext-active="true"]:not([data-darkext-mode="filter"]) video {
   mix-blend-mode: normal !important;
 }
+
+/* Keep native checkboxes, radios, and ARIA checkmarks clearly visible */
+html[data-darkext-active="true"]:not([data-darkext-mode="filter"]) :where(input[type="checkbox"], input[type="radio"]) {
+  color-scheme: dark;
+  accent-color: var(--de-accent);
+}
+
+html[data-darkext-active="true"]:not([data-darkext-mode="filter"]) :where([role="checkbox"], [role="radio"], [role="menuitemcheckbox"], [role="menuitemradio"]) {
+  border-color: var(--de-border-strong);
+}
+
+html[data-darkext-active="true"]:not([data-darkext-mode="filter"]) :where([role="checkbox"][aria-checked="true"], [role="radio"][aria-checked="true"], [role="menuitemcheckbox"][aria-checked="true"], [role="menuitemradio"][aria-checked="true"]) svg {
+  color: var(--de-accent-text, #ffffff);
+  fill: currentColor;
+  stroke: currentColor;
+}

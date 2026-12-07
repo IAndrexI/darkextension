@@ -1563,6 +1563,11 @@ describe('Startup, Broadcast & CSS Performance Audits', () => {
       /img\s*,[\s\S]*?picture\s*,[\s\S]*?video\s*\{[^}]*mix-blend-mode:\s*normal\s*!important/,
       'variables.css must force mix-blend-mode: normal !important on img, picture, video'
     );
+    assert.match(
+      varsCss,
+      /input\[type="checkbox"\][\s\S]*?accent-color:\s*var\(--de-accent\)/,
+      'variables.css must set accent-color on input[type="checkbox"]'
+    );
   });
 
   it('amazon.css protects search icon sprite, Deals/Gateway layouts, carousel controls, and blend modes', () => {
@@ -1571,6 +1576,11 @@ describe('Startup, Broadcast & CSS Performance Audits', () => {
     assert.ok(amazonCss.includes('#gw-content-grid'), 'amazon.css must style #gw-content-grid');
     assert.ok(amazonCss.includes('.feed-carousel-control'), 'amazon.css must style carousel arrow controls');
     assert.ok(amazonCss.includes('mix-blend-mode: normal !important'), 'amazon.css must enforce mix-blend-mode: normal !important');
+    assert.match(
+      amazonCss,
+      /input:checked\s*\+\s*\.a-icon-checkbox[\s\S]*?filter:\s*brightness\(1\.18\)/,
+      'amazon.css must not invert checked .a-icon-checkbox'
+    );
 
     const submitTextBlockRe = /html\[data-darkext-active="true"\]\[data-darkext-site="amazon"\]\s+#nav-search-submit-text\s*\{([^}]*)\}/;
     const submitTextMatch = submitTextBlockRe.exec(amazonCss);
@@ -1660,9 +1670,11 @@ describe('Startup, Broadcast & CSS Performance Audits', () => {
     });
 
     const darkMql = enforcerWin.matchMedia('(prefers-color-scheme: dark)');
+    const screenDarkMql = enforcerWin.matchMedia('screen and (prefers-color-scheme: dark)');
     const lightMql = enforcerWin.matchMedia('(prefers-color-scheme: light)');
     const widthMql = enforcerWin.matchMedia('(max-width: 600px)');
     assert.equal(darkMql.matches, true, 'Enforcer must report prefers-color-scheme: dark as true');
+    assert.equal(screenDarkMql.matches, true, 'Enforcer must report screen and (prefers-color-scheme: dark) as true');
     assert.equal(lightMql.matches, false, 'Enforcer must report prefers-color-scheme: light as false');
     assert.equal(widthMql.matches, false, 'Unrelated media queries must pass through untouched');
 
@@ -1748,5 +1760,91 @@ describe('Startup, Broadcast & CSS Performance Audits', () => {
     assert.ok(bridgeEl.textContent.includes('rgb(18, 18, 18)'));
     Detector.restoreNativeDarkActivation(dom.doc);
     assert.equal(dom.doc.getElementById('darkext-native-media-bridge'), null);
+
+    // 6. Generic theme attributes & light classes + rollback when background stays light
+    dom.doc.styleSheets = [];
+    dom.html.setAttribute('data-bs-theme', 'light');
+    dom.body.setAttribute('data-theme', 'light');
+    dom.html.classList.add('theme-light');
+    dom.body._computed.backgroundColor = 'rgb(255, 255, 255)';
+    const genericAct = Detector.activateNativeDarkIfAvailable(dom.doc);
+    assert.equal(genericAct.activated, true);
+    assert.equal(dom.html.getAttribute('data-bs-theme'), 'dark');
+    assert.equal(dom.body.getAttribute('data-theme'), 'dark');
+    assert.equal(dom.html.classList.contains('theme-dark'), true);
+    assert.equal(dom.html.classList.contains('theme-light'), false);
+    // Background remained light -> detectNativeDarkMode must return false & restore must revert all swaps
+    assert.equal(Detector.detectNativeDarkMode(dom.doc).isNativeDark, false);
+    Detector.restoreNativeDarkActivation(dom.doc);
+    assert.equal(dom.html.getAttribute('data-bs-theme'), 'light');
+    assert.equal(dom.body.getAttribute('data-theme'), 'light');
+    assert.equal(dom.html.classList.contains('theme-light'), true);
+    assert.equal(dom.html.classList.contains('theme-dark'), false);
+    dom.html.removeAttribute('data-bs-theme');
+    dom.body.removeAttribute('data-theme');
+    dom.html.classList.remove('theme-light');
+  });
+
+  it('DynamicEngine protects native checkboxes and CSS-border checkmarks', () => {
+    const { Constants, ColorUtils } = loadFreshSharedModules();
+    const dom = createMockDomHarness();
+    const sandbox = {
+      console,
+      performance,
+      setTimeout: dom.mockSetTimeout,
+      clearTimeout: dom.mockClearTimeout,
+      requestAnimationFrame: dom.mockRaf,
+      cancelAnimationFrame: dom.mockCancelRaf,
+      MutationObserver: dom.MockMutationObserver,
+      document: dom.doc,
+      window: dom.win,
+      location: dom.win.location,
+      history: dom.win.history,
+      DarkExt: { Constants, ColorUtils },
+      globalThis: null,
+    };
+    sandbox.globalThis = sandbox;
+    const ctx = vm.createContext(sandbox);
+    vm.runInContext(readRepoFile('src/content/dynamic-engine.js'), ctx, {
+      filename: path.join(ROOT, 'src/content/dynamic-engine.js'),
+    });
+
+    const nativeCheckbox = dom.doc.createElement('input');
+    dom.body.appendChild(nativeCheckbox);
+    nativeCheckbox.setAttribute('type', 'checkbox');
+    nativeCheckbox.checked = true;
+    nativeCheckbox._computed.backgroundColor = 'rgb(255, 255, 255)';
+    nativeCheckbox._computed.borderTopWidth = '1px';
+    nativeCheckbox._computed.borderTopStyle = 'solid';
+    nativeCheckbox._computed.borderTopColor = 'rgb(255, 255, 255)';
+
+    const whiteCheckmark = dom.doc.createElement('span');
+    dom.body.appendChild(whiteCheckmark);
+    whiteCheckmark._computed.transform = 'rotate(45deg)';
+    whiteCheckmark._computed.borderRightWidth = '2px';
+    whiteCheckmark._computed.borderRightStyle = 'solid';
+    whiteCheckmark._computed.borderRightColor = 'rgb(255, 255, 255)';
+    whiteCheckmark._computed.borderBottomWidth = '2px';
+    whiteCheckmark._computed.borderBottomStyle = 'solid';
+    whiteCheckmark._computed.borderBottomColor = 'rgb(255, 255, 255)';
+
+    const darkCheckmark = dom.doc.createElement('span');
+    dom.body.appendChild(darkCheckmark);
+    darkCheckmark._computed.transform = 'rotate(45deg)';
+    darkCheckmark._computed.borderRightWidth = '2px';
+    darkCheckmark._computed.borderRightStyle = 'solid';
+    darkCheckmark._computed.borderRightColor = 'rgb(17, 17, 17)';
+    darkCheckmark._computed.borderBottomWidth = '2px';
+    darkCheckmark._computed.borderBottomStyle = 'solid';
+    darkCheckmark._computed.borderBottomColor = 'rgb(17, 17, 17)';
+
+    ctx.DarkExt.DynamicEngine.apply({ mode: 'dynamic', preset: 'midnight', dimImages: false });
+    dom.flushFrames();
+
+    assert.equal(nativeCheckbox.style.getPropertyValue('background-color'), '', 'Native checkbox background must not be overwritten');
+    assert.equal(whiteCheckmark.style.getPropertyValue('border-right-color'), '', 'White CSS checkmark border must not be darkened');
+    assert.equal(darkCheckmark.style.getPropertyValue('border-right-color'), '#f4f6fa', 'Dark CSS checkmark border must be lightened');
+
+    ctx.DarkExt.DynamicEngine.teardown();
   });
 });

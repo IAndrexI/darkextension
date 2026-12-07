@@ -448,6 +448,27 @@ describe('Service Worker Integration (VM Sandbox)', () => {
       );
     }
 
+    // TOGGLE_SITE with explicit enabled: true and subdomain under disabled parent rule
+    const disableParentResp = await sw.sendRuntimeMessage({
+      type: 'SET_SITE_RULE',
+      payload: { hostname: 'example.com', rule: { enabled: false, mode: 'auto' } },
+    });
+    assert.equal(disableParentResp.ok, true);
+
+    const toggleSubResp = await sw.sendRuntimeMessage({
+      type: 'TOGGLE_SITE',
+      payload: { hostname: 'sub.example.com' },
+    });
+    assert.equal(toggleSubResp.ok, true);
+    assert.equal(toggleSubResp.siteEnabled, true);
+
+    const explicitEnableResp = await sw.sendRuntimeMessage({
+      type: 'TOGGLE_SITE',
+      payload: { hostname: 'sub.example.com', enabled: true, tabId: 42 },
+    });
+    assert.equal(explicitEnableResp.ok, true);
+    assert.equal(explicitEnableResp.siteEnabled, true);
+
     // RESET_SETTINGS
     const resetResp = await sw.sendRuntimeMessage({ type: 'RESET_SETTINGS' });
     assert.equal(resetResp.ok, true);

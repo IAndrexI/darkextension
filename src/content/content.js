@@ -46,6 +46,7 @@
   let applyInFlight = null;
   let pendingReapply = false;
   let nativeCheckDone = false;
+  let nativeReactivationAttempts = 0;
 
   function getCurrentUrl() {
     return typeof location !== 'undefined' ? location.href : '';
@@ -406,7 +407,7 @@
         Detector.restoreNativeDarkActivation(document);
       }
     } else {
-      if (typeof Detector.activateNativeDarkIfAvailable === 'function' && typeof document !== 'undefined') {
+      if (nativeReactivationAttempts <= 2 && typeof Detector.activateNativeDarkIfAvailable === 'function' && typeof document !== 'undefined') {
         Detector.activateNativeDarkIfAvailable(document);
       }
       if (typeof document !== 'undefined' && document.readyState !== 'loading') {
@@ -508,6 +509,7 @@
       return;
     }
     nativeCheckDone = false;
+    nativeReactivationAttempts = 0;
     void applyState({ refetch: false });
   }
 
@@ -532,6 +534,7 @@
               const host = SiteMatcher.extractHostname(getCurrentUrl());
               currentCustomCss = host ? (payload.customCssMap[host] || '') : '';
             }
+            nativeReactivationAttempts = 0;
             await applyState({ refetch: !payload.settings });
             sendResponse({ ok: true });
           } catch (err) {
@@ -613,14 +616,18 @@
 
     if (typeof document !== 'undefined' && document.documentElement && typeof MutationObserver === 'function') {
       const nativeAttrObserver = new MutationObserver((records) => {
-        if (!lastAppliedState.active || lastAppliedState.nativeDarkDetected || applyInFlight) {
+        if ((!lastAppliedState.active && !lastAppliedState.nativeDarkDetected) || applyInFlight) {
           return;
         }
         if (!currentSettings || !currentSettings.autoDetectNativeDark) {
           return;
         }
+        if (nativeReactivationAttempts > 2) {
+          return;
+        }
         for (const rec of records) {
           if (rec.attributeName && !rec.attributeName.startsWith('data-darkext-')) {
+            nativeReactivationAttempts += 1;
             void applyState({ refetch: false });
             return;
           }
@@ -661,6 +668,9 @@
   }
 
   async function bootstrap() {
+    if (typeof document !== 'undefined') {
+      global.__darkextContentBootstrapped = true;
+    }
     registerMessageListener();
     registerLifecycleListeners();
     await applyState({ refetch: true });
@@ -672,7 +682,7 @@
     getStatus: () => ({ ...lastAppliedState })
   };
 
-  if (typeof document !== 'undefined') {
+  if (typeof document !== 'undefined' && !global.__darkextContentBootstrapped) {
     void bootstrap();
   }
 
